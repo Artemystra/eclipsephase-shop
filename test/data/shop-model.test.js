@@ -10,7 +10,7 @@ describe("the shop data model", () => {
     expect(ShopModel.cleanData()).toEqual({ ...frozen, schemaVersion: 1 });
   });
 
-  test("a legacy shop never cleans to itself, or the type migration's replacement is dropped", () => {
+  test("a legacy shop's settings come out of the schema with its mark", () => {
     expect(ShopModel.cleanData(frozen)).not.toEqual(frozen);
     expect(ShopModel.cleanData(frozen).schemaVersion).toEqual(1);
   });

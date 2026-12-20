@@ -20,10 +20,10 @@ describe("module.json", () => {
     expect(manifest.documentTypes).toEqual({ Actor: { shop: {} } });
   });
 
-  test("requires the system version whose drug and munition API it stocks through", () => {
+  test("requires the system version whose recharge hook lifts its sell locks", () => {
     const system = manifest.relationships.systems.find(entry => entry.id === "eclipsephase");
     expect(system).toBeDefined();
-    expect(system.compatibility.minimum).toEqual("2.8.5");
+    expect(system.compatibility.minimum).toEqual("3.0");
   });
 
   test("names a Foundry generation it has been verified against", () => {

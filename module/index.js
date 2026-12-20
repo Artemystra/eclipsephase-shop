@@ -2,14 +2,13 @@ import EPshopSheet from "./shop-sheet.js";
 import ShopModel from "./shop-model.js";
 import { applyLoyaltyTransaction, completeShopPurchase, postShopChatMessage, shopRepIconHtml } from "./shop-logic.js";
 import { registerPurchaseMode, purchaseModeList, applicablePurchaseModes, getPurchaseMode } from "./purchase-modes.js";
-import { runShopMigration } from "./migration.js";
+import { runShopMigration, MIGRATION_OPTION } from "./migration.js";
 import { unitSummary } from "./stock.js";
 import "./tests/quench/index.js";
 
 const MODULE_ID = "eclipsephase-shop";
 const SHOP_TYPE = `${MODULE_ID}.shop`;
-const LEGACY_SHOP_TYPE = "shop";
-const REQUIRED_SYSTEM_VERSION = "2.8.5";
+const REQUIRED_SYSTEM_VERSION = "3.0";
 const SOCKET_NAME = "system.eclipsephase";
 const BURN_BONUS_PER_POINT = 2;
 // Same defaults the system derives a morph's tier from, applied here only when a shop overrides them.
@@ -100,15 +99,23 @@ function registerCorePurchaseModes() {
   });
 }
 
-// Shops carry no health bars, so they get their own token defaults rather than the system's.
-Hooks.on("preCreateActor", (actor, data) => {
-  if (data.type !== SHOP_TYPE) return;
+// Shops carry no health bars, so they get their own token defaults rather than the system's. A
+// shop the migration makes anew keeps what it had.
+Hooks.on("preCreateActor", (actor, data, options) => {
+  if (data.type !== SHOP_TYPE || options[MIGRATION_OPTION]) return;
   actor.updateSource({
     "img": "systems/eclipsephase/resources/icons/Currency/currency-c.svg",
     "prototypeToken.displayName": CONST.TOKEN_DISPLAY_MODES.HOVER,
     "prototypeToken.disposition": CONST.TOKEN_DISPOSITIONS.NEUTRAL,
     "prototypeToken.actorLink": false
   });
+});
+
+// A long recharge lets a character sell again wherever a sell limit had locked it out. The locks
+// lie on the character, so they go with the recharge's own update.
+Hooks.on("eclipsephase.postRest", (actor, restType, updates) => {
+  if (restType !== "long" || !actor.getFlag("eclipsephase", "shopLockouts")) return;
+  updates["flags.eclipsephase.shopLockouts"] = new foundry.data.operators.ForcedDeletion();
 });
 
 // Sell Bonus and burned Rep are the shop's own modifiers, and the burned amount has to reach the

@@ -1,4 +1,5 @@
 import { completeShopPurchase, getLoyaltyLevel, hasFreeFavorSlot, consumeFavorSlot } from "../../shop-logic.js";
+import { remakeShop } from "../../migration.js";
 import { withTempActor, waitUntil, withoutDiceAnimation, seedDice, restoreDice, uniformForFace, lastMessage } from "./helpers.js";
 
 const SHOP_TYPE = "eclipsephase-shop.shop";
@@ -246,6 +247,54 @@ Hooks.on("quenchReady", quench => {
           assert.isOk(game.actors.get(seenId));
         });
         assert.notOk(game.actors.get(seenId), "the temporary shop should be cleaned up");
+      });
+    });
+
+    describe("sell locks", function () {
+      it("a long recharge takes a character's sell locks off with its own update", async function () {
+        await withBuyer(async buyer => {
+          await buyer.setFlag("eclipsephase", "shopLockouts", { quenchShop: true });
+          const updates = { "system.rest.long": true };
+          Hooks.callAll("eclipsephase.postRest", buyer, "long", updates);
+          await buyer.update(updates);
+          assert.isUndefined(buyer.getFlag("eclipsephase", "shopLockouts"), "the locks should be gone");
+          assert.isTrue(buyer.system.rest.long, "the recharge itself should still be written");
+        });
+      });
+
+      it("a short recharge leaves them", async function () {
+        await withBuyer(async buyer => {
+          await buyer.setFlag("eclipsephase", "shopLockouts", { quenchShop: true });
+          const updates = { "system.rest.short1": true };
+          Hooks.callAll("eclipsephase.postRest", buyer, "short", updates);
+          await buyer.update(updates);
+          assert.deepEqual(buyer.getFlag("eclipsephase", "shopLockouts"), { quenchShop: true });
+        });
+      });
+    });
+
+    describe("making a shop anew", function () {
+      it("the new shop takes the old one's id and keeps its stock, picture and token settings", async function () {
+        const old = await Actor.create({
+          type: SHOP_TYPE,
+          name: "Quench Old Shop",
+          items: [{ name: "Quench Stock", type: "gear", system: { cost: "minor" } }]
+        });
+        await old.update({ img: "icons/svg/chest.svg", "prototypeToken.actorLink": true, "system.loyaltyBarMax": 77 });
+        const source = old.toObject();
+        const stockId = old.items.contents[0].id;
+        try {
+          assert.isTrue(await remakeShop(source), "the shop should be reported as made anew");
+          const made = game.actors.get(source._id);
+          assert.notStrictEqual(made, old, "a new actor should stand in the old one's place");
+          assert.strictEqual(made.type, SHOP_TYPE);
+          assert.strictEqual(made.items.get(stockId)?.name, "Quench Stock", "the stock keeps its id");
+          assert.strictEqual(made.img, "icons/svg/chest.svg", "the picture is not reset");
+          assert.isTrue(made.prototypeToken.actorLink, "the token settings are not reset");
+          assert.strictEqual(made.system.loyaltyBarMax, 77, "the settings stay");
+        } finally {
+          await game.actors.get(source._id)?.delete();
+        }
       });
     });
   }, { displayName: "Eclipse Phase: Shop stock and pricing" });

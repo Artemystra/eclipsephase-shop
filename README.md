@@ -3,7 +3,7 @@
 Shops for the [Eclipse Phase](https://github.com/Artemystra/eclipsephase) system for Foundry VTT:
 stock management, Rep-based purchases, favors, selling and shop loyalty.
 
-Requires the Eclipse Phase system in version 2.5 or later. The module contributes its own actor
+Requires the Eclipse Phase system in version 3.0 or later. The module contributes its own actor
 sub-type, `eclipsephase-shop.shop`, and registers against the system's public extension API
 (`game.eclipsephase.api`) rather than patching it.
 

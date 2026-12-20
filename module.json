@@ -2,7 +2,7 @@
   "id": "eclipsephase-shop",
   "title": "Eclipse Phase — Shops",
   "description": "Shops for the Eclipse Phase system: stock, Rep-based purchases, favors, selling and loyalty.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "authors": [
     {
       "name": "Artemystra"
@@ -18,7 +18,7 @@
         "id": "eclipsephase",
         "type": "system",
         "compatibility": {
-          "minimum": "2.8.5"
+          "minimum": "3.0"
         }
       }
     ]
@@ -43,5 +43,5 @@
   ],
   "url": "https://github.com/Artemystra/eclipsephase-shop",
   "manifest": "https://github.com/Artemystra/eclipsephase-shop/releases/latest/download/module.json",
-  "download": "https://github.com/Artemystra/eclipsephase-shop/releases/download/v1.2.0/eclipsephase-shop.zip"
+  "download": "https://github.com/Artemystra/eclipsephase-shop/releases/download/v1.3.0/eclipsephase-shop.zip"
 }

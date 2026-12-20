@@ -45,11 +45,8 @@ function schemaOver(keys, build) {
  */
 export default class ShopModel extends foundry.abstract.TypeDataModel {
   /**
-   * schemaVersion exists so that cleaning a legacy shop's data against this schema can never
-   * produce the data it started from. A type change has to carry its system data as a forced
-   * replacement, and the server - which has no data model for a module sub-type - drops a
-   * replacement whose value equals what is already stored, after which the client rejects the type
-   * change for arriving without one. A key no pre-module shop can have keeps the two apart.
+   * schemaVersion marks data that has been through this schema, which no shop from before the
+   * module carries.
    * @returns {Object} The field definitions
    */
   static defineSchema() {

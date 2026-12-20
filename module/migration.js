@@ -4,35 +4,90 @@ import { lockedStock } from "./stock.js";
 const MODULE_ID = "eclipsephase-shop";
 const SHOP_TYPE = `${MODULE_ID}.shop`;
 const LEGACY_SHOP_TYPE = "shop";
+// Marks the creation of a migrated shop, which keeps its own picture and token settings.
+export const MIGRATION_OPTION = "eclipsephaseShopMigration";
 const GENERAL_CHAT_MESSAGE = "systems/eclipsephase/templates/chat/general-chat-message.html";
 
 /**
- * Moves one legacy shop actor onto this module's own type, keeping its id so scene tokens still
- * resolve. Changing a type demands that the system data come along as a forced replacement, and
- * that replacement has to differ from what is stored: the server has no data model for a module
- * sub-type, so it drops a replacement equal to the stored value, and the client then rejects a
- * type change that came back without one. ShopModel's schemaVersion guarantees the difference;
- * the guard below refuses rather than leave the server holding a type the client threw on.
- * The type must be written before the system data, because the client picks the data model from
- * the type it has already applied. A failed type change can either throw or pass silently, so the
- * result is judged by the type the document actually carries afterwards.
- * @param {Actor} actor - The legacy shop actor
- * @returns {Promise<Boolean>} Whether the actor now carries this module's type
+ * The data a legacy shop is made anew from: all it stored, on this module's type, its settings run
+ * through the shop's own schema.
+ * @param {Object} source - The legacy shop as it is stored
+ * @returns {Object} The data of the shop that takes its place
  */
-export async function migrateShopActor(actor) {
-  const stored = actor.toObject().system ?? {};
-  const replacement = ShopModel.cleanData(stored);
-  if (foundry.utils.equals(replacement, stored)) {
-    console.error(`Eclipse Phase Shops | "${actor.name}" stores exactly what the model cleans it to, so the replacement would be dropped.`);
-    return false;
-  }
+export function shopReplacement(source) {
+  const data = foundry.utils.deepClone(source);
+  return { ...data, type: SHOP_TYPE, system: ShopModel.cleanData(data.system ?? {}) };
+}
+
+/**
+ * The world's legacy shops as they are stored. The system has no shop type of its own any more, so
+ * Foundry keeps them among the actors it could not load.
+ * @returns {Object[]} Their stored data
+ */
+export function legacyWorldShops() {
+  return [...game.actors.invalidDocumentIds]
+    .map(id => game.actors.getInvalid(id, { strict: false }))
+    .filter(actor => actor?.type === LEGACY_SHOP_TYPE)
+    .map(actor => actor.toObject());
+}
+
+/**
+ * The legacy shops one actor compendium holds, as they are stored.
+ * @param {CompendiumCollection} pack - An actor compendium
+ * @returns {Promise<Object[]>} Their stored data
+ */
+export async function legacyPackShops(pack) {
+  const ids = pack.index.filter(entry => entry.type === LEGACY_SHOP_TYPE).map(entry => entry._id);
+  if (!ids.length) return [];
+  return (await pack.getDocuments({ _id__in: ids })).map(actor => actor.toObject());
+}
+
+/**
+ * Makes one legacy shop anew on this module's type, under its old id, so its tokens, its stock and
+ * its owners stay. Foundry cannot update an actor it could not load, so the old one is deleted and
+ * the new one created in a single request, which the server refuses as a whole when either part
+ * would fail. The creation is tried dry first: a batch drops a part its own client refuses and
+ * would send the deletion alone.
+ * @param {Object} source - The legacy shop as it is stored
+ * @param {CompendiumCollection|null} [pack] - The compendium holding it, none for a world actor
+ * @returns {Promise<Boolean>} Whether the shop now carries this module's type
+ */
+export async function remakeShop(source, pack = null) {
+  const cls = getDocumentClass("Actor");
+  const where = pack ? { pack: pack.collection } : {};
+  const create = { ...where, keepId: true, keepEmbeddedIds: true, [MIGRATION_OPTION]: true };
   try {
-    await actor.update({ type: SHOP_TYPE, system: _replace(replacement) });
+    const trial = { ...create, dryRun: true };
+    await cls.createDocuments([shopReplacement(source)], trial);
+    if (!trial.data.length) return false;
+    await foundry.documents.modifyBatch([
+      { action: "delete", documentName: "Actor", ids: [source._id], ...where },
+      { action: "create", documentName: "Actor", data: [shopReplacement(source)], ...create }
+    ]);
   } catch (error) {
-    console.error(`Eclipse Phase Shops | "${actor.name}" could not be migrated:`, error);
-    return false;
+    console.error(`Eclipse Phase Shops | "${source.name}" could not be migrated:`, error);
   }
-  return actor.type === SHOP_TYPE;
+  const made = pack ? await pack.getDocument(source._id) : game.actors.get(source._id);
+  if (made?.type === SHOP_TYPE) return true;
+  console.error(`Eclipse Phase Shops | "${source.name}" is still a legacy shop. Its stored data:`, source);
+  return false;
+}
+
+/**
+ * Makes anew every legacy shop of one place, opening a locked compendium for as long as it takes.
+ * @param {Object[]} sources - The legacy shops as they are stored
+ * @param {CompendiumCollection|null} [pack] - The compendium holding them, none for the world
+ * @returns {Promise<String[]>} The names of the shops that could not be migrated
+ */
+async function remakeShops(sources, pack = null) {
+  const locked = !!pack?.locked;
+  if (locked) await pack.configure({ locked: false });
+  const failed = [];
+  for (const source of sources) {
+    if (!(await remakeShop(source, pack))) failed.push(source.name);
+  }
+  if (locked) await pack.configure({ locked: true });
+  return failed;
 }
 
 /**
@@ -57,25 +112,27 @@ export async function noticeDrugsWithoutForm() {
 }
 
 /**
- * Converts every legacy shop actor in the world, and names the drugs left without a form, once per
- * module version.
+ * Converts every legacy shop of the world and of its own actor compendiums, and names the drugs
+ * left without a form, once per module version.
  * @returns {Promise<void>} Resolves once the migration has run or was skipped
  */
 export async function runShopMigration() {
   if (!game.user.isGM) return;
   if (game.settings.get(MODULE_ID, "migrationVersion") === game.modules.get(MODULE_ID).version) return;
 
-  const legacy = game.actors.filter(actor => actor.type === LEGACY_SHOP_TYPE);
-  if (legacy.length) {
+  const places = [{ sources: legacyWorldShops(), pack: null }];
+  for (const pack of game.packs.filter(each => each.documentName === "Actor" && each.metadata.packageType === "world")) {
+    places.push({ sources: await legacyPackShops(pack), pack });
+  }
+  const count = places.reduce((sum, place) => sum + place.sources.length, 0);
+  if (count) {
     const failed = [];
-    for (const actor of legacy) {
-      if (!(await migrateShopActor(actor))) failed.push(actor.name);
-    }
+    for (const place of places) failed.push(...await remakeShops(place.sources, place.pack));
     if (failed.length) {
       ui.notifications.error(game.i18n.format("ep2e.shop.migration.failed", { shops: failed.join(", ") }));
       return;
     }
-    ui.notifications.info(game.i18n.format("ep2e.shop.migration.done", { count: legacy.length }));
+    ui.notifications.info(game.i18n.format("ep2e.shop.migration.done", { count }));
   }
   await noticeDrugsWithoutForm();
 

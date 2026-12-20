@@ -1,4 +1,5 @@
 import { makeShop, makeCustomer, resetWorld } from "../setup/factories.js";
+import { MIGRATION_OPTION } from "../../module/migration.js";
 
 jest.mock("../../module/shop-logic.js", () => {
   const actual = jest.requireActual("../../module/shop-logic.js");
@@ -136,6 +137,68 @@ describe("the preRoll hook", () => {
     fire("eclipsephase.preRoll", context);
     expect(context.modifiers).toEqual([]);
     expect(context.itemData).toBeNull();
+  });
+});
+
+describe("the token defaults a new shop gets", () => {
+  /**
+   * A pending actor that records what the hook writes onto it.
+   * @returns {Object} The stand-in
+   */
+  function pending() {
+    return { updateSource: jest.fn() };
+  }
+
+  test("a new shop gets the shop's own picture and an unlinked, neutral token", () => {
+    const actor = pending();
+    fire("preCreateActor", actor, { type: "eclipsephase-shop.shop" }, {});
+    expect(actor.updateSource).toHaveBeenCalledTimes(1);
+    expect(actor.updateSource.mock.calls[0][0]).toMatchObject({ "prototypeToken.actorLink": false });
+  });
+
+  test("a shop the migration makes anew keeps what it had", () => {
+    const actor = pending();
+    fire("preCreateActor", actor, { type: "eclipsephase-shop.shop" }, { [MIGRATION_OPTION]: true });
+    expect(actor.updateSource).not.toHaveBeenCalled();
+  });
+
+  test("another actor is left to the system", () => {
+    const actor = pending();
+    fire("preCreateActor", actor, { type: "character" }, {});
+    expect(actor.updateSource).not.toHaveBeenCalled();
+  });
+});
+
+describe("the recharge hook", () => {
+  const LOCKS = "flags.eclipsephase.shopLockouts";
+
+  /**
+   * A customer locked out of selling at one shop.
+   * @returns {Object} The character
+   */
+  function lockedCustomer() {
+    const customer = makeCustomer();
+    customer.flags.eclipsephase = { shopLockouts: { shop0001: true } };
+    return customer;
+  }
+
+  test("a long recharge takes every sell lock off with the recharge's own update", () => {
+    const updates = { "system.rest.long": true };
+    fire("eclipsephase.postRest", lockedCustomer(), "long", updates);
+    expect(updates[LOCKS]).toBeInstanceOf(foundry.data.operators.ForcedDeletion);
+    expect(updates["system.rest.long"]).toBe(true);
+  });
+
+  test("a short recharge leaves the locks", () => {
+    const updates = {};
+    fire("eclipsephase.postRest", lockedCustomer(), "short", updates);
+    expect(updates).toEqual({});
+  });
+
+  test("a character without locks gets nothing added", () => {
+    const updates = {};
+    fire("eclipsephase.postRest", makeCustomer(), "long", updates);
+    expect(updates).toEqual({});
   });
 });
 

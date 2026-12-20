@@ -9,6 +9,7 @@ const hookCalls = [];
 const settingValues = new Map();
 const settingDefinitions = new Map();
 const uuidRegistry = new Map();
+const batches = [];
 
 let idCounter = 0;
 
@@ -104,6 +105,84 @@ class MockCollection extends Map {
   }
 }
 
+/**
+ * The actors of a world or of a compendium, with those Foundry could not load kept apart as the
+ * data they are stored as.
+ */
+class MockActors extends MockCollection {
+  invalidSources = new Map();
+
+  get invalidDocumentIds() {
+    return new Set(this.invalidSources.keys());
+  }
+
+  getInvalid(id) {
+    const source = this.invalidSources.get(id);
+    return source ? new MockActor(source) : undefined;
+  }
+
+  clear() {
+    this.invalidSources?.clear();
+    super.clear();
+  }
+}
+
+/**
+ * An actor compendium. Its index lists every stored actor, loadable or not.
+ */
+class MockPack extends MockActors {
+  constructor({ collection, packageType = "world", locked = false, documentName = "Actor" } = {}) {
+    super();
+    this.collection = collection;
+    this.documentName = documentName;
+    this.metadata = { packageType };
+    this.locked = locked;
+    this.lockChanges = [];
+    this.loads = [];
+  }
+
+  get index() {
+    return [
+      ...this.contents.map(actor => ({ _id: actor.id, name: actor.name, type: actor.type })),
+      ...[...this.invalidSources.values()].map(source => ({ _id: source._id, name: source.name, type: source.type }))
+    ];
+  }
+
+  async getDocuments(query = {}) {
+    this.loads.push(query);
+    return (query._id__in ?? []).map(id => this.get(id) ?? this.getInvalid(id)).filter(Boolean);
+  }
+
+  async getDocument(id) {
+    return this.get(id) ?? null;
+  }
+
+  async configure({ locked }) {
+    this.locked = locked;
+    this.lockChanges.push(locked);
+  }
+}
+
+/**
+ * A stand-in for one batched request: an actor deleted is gone, loadable or not, and an actor
+ * created takes the id its data names.
+ * @param {Object[]} operations - The operations of the batch
+ * @returns {Promise<Array>} One result list per operation
+ */
+async function modifyBatch(operations) {
+  batches.push(operations);
+  for (const operation of operations) {
+    const collection = operation.pack ? global.game.packs.get(operation.pack) : global.game.actors;
+    if (collection.locked) throw new Error("The compendium is locked");
+    for (const id of operation.ids ?? []) {
+      collection.invalidSources.delete(id);
+      collection.delete(id);
+    }
+    for (const data of operation.data ?? []) collection.set(data._id, new MockActor(data));
+  }
+  return operations.map(() => []);
+}
+
 class MockDocument {
   constructor(data = {}) {
     this._source = deepClone(data);
@@ -183,7 +262,12 @@ class MockItem extends MockDocument {
   }
 }
 
-class MockActor extends MockDocument {}
+class MockActor extends MockDocument {
+  static async createDocuments(data, operation = {}) {
+    operation.data = data;
+    return [];
+  }
+}
 
 class MockChatMessage {
   static async create(data = {}) {
@@ -307,7 +391,11 @@ global.foundry = {
       }
     }
   },
+  documents: { modifyBatch },
   data: {
+    operators: {
+      ForcedDeletion: class ForcedDeletion {}
+    },
     fields: {
       SchemaField: class SchemaField {
         constructor(fields = {}) { this.fields = fields; }
@@ -382,6 +470,7 @@ global.CONFIG = {
 global.Actor = MockActor;
 global.Item = MockItem;
 global.ChatMessage = MockChatMessage;
+global.getDocumentClass = () => MockActor;
 global.fromUuid = async uuid => uuidRegistry.get(uuid) ?? null;
 global.ForcedReplacement = class ForcedReplacement {
   constructor(value) { this.value = value; }
@@ -397,7 +486,8 @@ global.ui = {
 };
 
 global.game = {
-  actors: new MockCollection(),
+  actors: new MockActors(),
+  packs: new MockCollection(),
   items: new MockCollection(),
   messages: new MockCollection(),
   modules: new MockCollection(),
@@ -459,7 +549,9 @@ function resetMock() {
   settingValues.clear();
   settingDefinitions.clear();
   uuidRegistry.clear();
+  batches.length = 0;
   global.game.actors.clear();
+  global.game.packs.clear();
   global.game.items.clear();
   global.game.messages.clear();
   global.game.user.character = null;
@@ -475,6 +567,8 @@ global.__shop = {
   MockActor,
   MockItem,
   MockCollection,
+  MockPack,
+  batches,
   notifications,
   createdMessages,
   hookHandlers,
